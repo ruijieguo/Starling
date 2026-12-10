@@ -35,29 +35,29 @@ SeparationResult separate(
         if (nv.size() != dim) {
             continue;
         }
-        std::vector<double> u(dim);
+        std::vector<double> candidate(dim);
         for (std::size_t i = 0; i < dim; ++i) {
-            u[i] = static_cast<double>(nv[i]);
+            candidate[i] = static_cast<double>(nv[i]);
         }
-        for (const auto& b : basis) {
+        for (const auto& basis_vec : basis) {
             double proj = 0.0;
             for (std::size_t i = 0; i < dim; ++i) {
-                proj += u[i] * b[i];
+                proj += candidate[i] * basis_vec[i];
             }
             for (std::size_t i = 0; i < dim; ++i) {
-                u[i] -= proj * b[i];
+                candidate[i] -= proj * basis_vec[i];
             }
         }
         double norm_sq = 0.0;
-        for (double x : u) {
-            norm_sq += x * x;
+        for (double coord : candidate) {
+            norm_sq += coord * coord;
         }
         if (norm_sq > kBasisNormSqEps) {
             const double inv = 1.0 / std::sqrt(norm_sq);
-            for (double& x : u) {
-                x *= inv;
+            for (double& coord : candidate) {
+                coord *= inv;
             }
-            basis.push_back(std::move(u));
+            basis.push_back(std::move(candidate));
         }
     }
 
@@ -66,13 +66,13 @@ SeparationResult separate(
     for (std::size_t i = 0; i < dim; ++i) {
         v_perp[i] = static_cast<double>(e[i]);
     }
-    for (const auto& b : basis) {
+    for (const auto& basis_vec : basis) {
         double proj = 0.0;
         for (std::size_t i = 0; i < dim; ++i) {
-            proj += v_perp[i] * b[i];
+            proj += v_perp[i] * basis_vec[i];
         }
         for (std::size_t i = 0; i < dim; ++i) {
-            v_perp[i] -= proj * b[i];
+            v_perp[i] -= proj * basis_vec[i];
         }
     }
 
