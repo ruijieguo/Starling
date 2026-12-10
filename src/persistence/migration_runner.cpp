@@ -1328,6 +1328,13 @@ void MigrationRunner::migrate_to_latest() {
                         "ALTER TABLE zvec_vectors "
                         "ADD COLUMN deleted INTEGER NOT NULL DEFAULT 0;");
                 }
+            } else if (mig.version == 45) {
+                if (detail::table_exists(db_, "replay_scheduler_state") &&
+                    !detail::column_exists(db_, "replay_scheduler_state", "sample_cursor")) {
+                    exec_or_throw(db_,
+                        "ALTER TABLE replay_scheduler_state "
+                        "ADD COLUMN sample_cursor INTEGER NOT NULL DEFAULT 0;");
+                }
             } else {
                 exec_or_throw(db_, mig.sql);
             }

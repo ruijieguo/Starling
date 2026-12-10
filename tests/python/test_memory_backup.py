@@ -66,6 +66,7 @@ def _downgrade_to_0037(path):
         c.execute("ALTER TABLE commitment_triggers DROP COLUMN fired_at")
         c.execute("DROP INDEX IF EXISTS idx_source_unit_meta_content_id")
         c.execute("ALTER TABLE source_unit_meta DROP COLUMN content_id")
+        c.execute("ALTER TABLE replay_scheduler_state DROP COLUMN sample_cursor")
         c.execute("DELETE FROM schema_migrations WHERE version >= 38")
 
 

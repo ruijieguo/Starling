@@ -17,6 +17,61 @@ double cosine(const std::vector<float>& a, const std::vector<float>& b) {
     return dot / (std::sqrt(na) * std::sqrt(nb));
 }
 
+std::vector<double> normalized_doubles(const std::vector<float>& vec) {
+    double norm = 0.0;
+    for (float element : vec) {
+        if (!std::isfinite(element)) {
+            return {};
+        }
+        const auto elem_d = static_cast<double>(element);
+        norm += elem_d * elem_d;
+    }
+    const double scale = (norm == 0.0) ? 0.0 : (1.0 / std::sqrt(norm));
+    std::vector<double> out;
+    out.reserve(vec.size());
+    for (float element : vec) {
+        out.push_back(static_cast<double>(element) * scale);
+    }
+    return out;
+}
+
+double NormalizedVectorCache::score(const std::vector<double>& query, const std::string& blob) {
+    if (query.empty() || blob.size() != query.size() * sizeof(float)) {
+        return 0.0;
+    }
+    const std::scoped_lock<std::mutex> lock(mutex_);
+    auto cached = normalized_.find(blob);
+    if (cached == normalized_.end()) {
+        const std::size_t cost = blob.size() + (query.size() * sizeof(double)) + 128U;
+        constexpr std::size_t kCacheCapBytes = std::size_t{128} * 1024U * 1024U;
+        if (bytes_ > kCacheCapBytes || cost > kCacheCapBytes - bytes_) {
+            normalized_.clear();
+            bytes_ = 0;
+        }
+        if (cost > kCacheCapBytes) {
+            const auto norm_vec = normalized_doubles(from_blob(blob));
+            if (norm_vec.size() != query.size()) {
+                return 0.0;
+            }
+            double dot = 0.0;
+            for (std::size_t i = 0; i < query.size(); ++i) {
+                dot += query[i] * norm_vec[i];
+            }
+            return dot;
+        }
+        cached = normalized_.emplace(blob, normalized_doubles(from_blob(blob))).first;
+        bytes_ += cost;
+    }
+    if (cached->second.size() != query.size()) {
+        return 0.0;
+    }
+    double dot = 0.0;
+    for (std::size_t i = 0; i < query.size(); ++i) {
+        dot += query[i] * cached->second[i];
+    }
+    return dot;
+}
+
 std::string to_blob(const std::vector<float>& v) {
     std::string out;
     out.resize(v.size() * sizeof(float));
