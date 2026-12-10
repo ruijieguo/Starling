@@ -115,9 +115,10 @@ std::vector<ScoredId> SqliteBlobVectorIndex::search_topk(
     int k,
     const SearchScope& scope)
 {
-    if (k <= 0) {
+    if (k <= 0 || query.empty()) {
         return {};
     }
+    const auto normalized_query = normalized_doubles(query);
 
     const std::string sql =
         "SELECT v.stmt_id, v.index_vector"
@@ -141,19 +142,25 @@ std::vector<ScoredId> SqliteBlobVectorIndex::search_topk(
         std::string sid = column_text_exact(h.get(), 0);
 
         const void* blob_ptr = sqlite3_column_blob(h.get(), 1);
-        int blob_bytes = sqlite3_column_bytes(h.get(), 1);
-        std::string blob_data(static_cast<const char*>(blob_ptr), static_cast<size_t>(blob_bytes));
-        std::vector<float> vec = from_blob(blob_data);
-
-        double score = cosine(query, vec);
+        const int blob_bytes = sqlite3_column_bytes(h.get(), 1);
+        const std::string blob_data(
+            static_cast<const char*>(blob_ptr), static_cast<std::size_t>(blob_bytes));
+        const double score = normalized_cache_.score(normalized_query, blob_data);
         results.push_back({std::move(sid), score});
     }
 
-    std::sort(results.begin(), results.end(),
-              [](const ScoredId& a, const ScoredId& b) { return a.score > b.score; });
-
-    if (static_cast<int>(results.size()) > k)
-        results.resize(static_cast<size_t>(k));
+    const auto count = std::min(results.size(), static_cast<std::size_t>(k));
+    std::partial_sort(
+        results.begin(),
+        results.begin() + static_cast<std::ptrdiff_t>(count),
+        results.end(),
+        [](const ScoredId& left, const ScoredId& right) {
+            if (left.score != right.score) {
+                return left.score > right.score;
+            }
+            return left.stmt_id < right.stmt_id;
+        });
+    results.resize(count);
 
     return results;
 }

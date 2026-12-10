@@ -8,11 +8,12 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <utility>
-#include <ranges>
 #include <cstddef>
+#include <ranges>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace starling::vector {
@@ -106,6 +107,7 @@ std::vector<SourceVectorHit> SqliteSourceVectorIndex::search(
     if (top_k <= 0 || query.empty() || scope.visible_engrams.empty()) {
         return {};
     }
+    const auto normalized_query = normalized_doubles(query);
 
     // 过滤顺序刻意与排序无关：可见集、租户、状态、维度、模型、时间全部在 SQL 里，
     // 出库的每一行都已是合格候选。
@@ -171,8 +173,8 @@ std::vector<SourceVectorHit> SqliteSourceVectorIndex::search(
 
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         const auto* bytes = reinterpret_cast<const char*>(blob);
-        const std::vector<float> vec = from_blob(std::string(bytes, static_cast<std::size_t>(blob_bytes)));
-        if (vec.size() != query.size()) {
+        const std::string vector_blob(bytes, static_cast<std::size_t>(blob_bytes));
+        if (vector_blob.size() != query.size() * sizeof(float)) {
             continue;
         }
 
@@ -181,18 +183,25 @@ std::vector<SourceVectorHit> SqliteSourceVectorIndex::search(
         hit.clause_id = column_text_exact(handle.get(), 1);
         hit.speaker = column_text_exact(handle.get(), 2);
         hit.session_id = column_text_exact(handle.get(), 3);
-        hit.score = cosine(query, vec);
+        hit.score = normalized_cache_.score(normalized_query, vector_blob);
         hits.push_back(std::move(hit));
     }
 
     if (step_result != SQLITE_DONE) { throw make_sqlite_error(conn.raw(), "source search step"); }
 
-    std::ranges::sort(hits, [](const SourceVectorHit& lhs, const SourceVectorHit& rhs) {
-        return lhs.score > rhs.score;
-    });
-    if (std::cmp_greater(hits.size(), top_k)) {
-        hits.resize(static_cast<std::size_t>(top_k));
-    }
+    const auto count = std::min(hits.size(), static_cast<std::size_t>(top_k));
+    std::partial_sort(
+        hits.begin(),
+        hits.begin() + static_cast<std::ptrdiff_t>(count),
+        hits.end(),
+        [](const SourceVectorHit& left, const SourceVectorHit& right) {
+            if (left.score != right.score) {
+                return left.score > right.score;
+            }
+            return std::tie(left.engram_ref, left.clause_id) <
+                   std::tie(right.engram_ref, right.clause_id);
+        });
+    hits.resize(count);
     return hits;
 }
 

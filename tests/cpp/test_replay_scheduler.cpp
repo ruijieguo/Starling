@@ -344,3 +344,85 @@ TEST(ReplayScheduler, RunIdleCompressesMixedTenantBatch) {
         "SELECT COUNT(*) FROM bus_events WHERE event_type='statement.derived'"),
         2);
 }
+
+TEST(ReplayScheduler, RealCompressionPreservesDecileCoverageAcrossRestarts) {
+    auto adapter = SqliteAdapter::open(":memory:");
+    auto& conn = adapter->connection();
+    conn.exec("BEGIN");
+    for (int i = 0; i < 1000; ++i) {
+        seed_volatile(conn.raw(), "m3-" + std::to_string(i), "2026-05-27T00:00:00Z", 0.0144);
+    }
+    conn.exec("COMMIT");
+    for (int pass = 0; pass < 60; ++pass) {
+        ReplayScheduler scheduler(*adapter);  // cursor must survive object recreation
+        const auto stats = scheduler.run_batch(conn, 3, "2026-05-27T12:00:00Z");
+        ASSERT_EQ(stats.compressed, 3);
+        EXPECT_EQ(
+            icol(conn.raw(),
+                 "SELECT count(*) FROM statements "
+                 "WHERE consolidation_state='volatile' AND last_replayed IS NOT NULL"),
+            0);
+    }
+    double sum = 0.0;
+    double diff = 0.0;
+    std::vector<int> counts;
+    for (int bucket = 0; bucket < 10; ++bucket) {
+        const int count =
+            icol(conn.raw(),
+                 "SELECT count(*) FROM statements WHERE consolidation_state='consolidated' "
+                 "AND CAST(substr(id,4) AS INTEGER)/100=" +
+                     std::to_string(bucket));
+        counts.push_back(count);
+        sum += count;
+        EXPECT_GT(count, 0) << bucket;
+    }
+    for (int lhs : counts) {
+        for (int rhs : counts) {
+            diff += std::abs(lhs - rhs);
+        }
+    }
+    EXPECT_LT(diff / (20.0 * sum), 0.05);
+}
+
+TEST(ReplayScheduler, SamplingConfigurationAndCooldownFailClosed) {
+    auto adapter = SqliteAdapter::open(":memory:");
+    EXPECT_THROW(ReplayScheduler(*adapter, ReplaySamplingConfig{0}), std::invalid_argument);
+    seed_volatile(adapter->connection().raw(), "cool", "2026-05-27T00:00:00Z", 0.0144);
+    adapter->connection().exec("UPDATE statements SET last_replayed='2026-05-27T12:00:00Z'");
+    ReplayScheduler scheduler(*adapter);
+    EXPECT_EQ(scheduler.run_batch(adapter->connection(), 3, "2026-05-27T12:01:00Z").sampled, 0);
+
+    // Neutral tom_inferred (salience=0.0144 * pf=0.25 = 0.0036 < w_min=0.01) stays volatile.
+    seed_volatile(adapter->connection().raw(), "tom-neutral", "2026-05-27T00:00:00Z", 0.0144, 0,
+                  "tom_inferred");
+    EXPECT_EQ(scheduler.run_batch(adapter->connection(), 3, "2026-05-27T12:01:00Z").sampled, 0);
+}
+
+TEST(ReplayScheduler, PriorityImprovesSalienceWithoutChangingDecileQuota) {
+    std::vector<int> high;
+    for (bool priority : {false, true}) {
+        auto adapter = SqliteAdapter::open(":memory:");
+        auto& conn = adapter->connection();
+        conn.exec("BEGIN");
+        for (int i = 0; i < 1000; ++i) {
+            seed_volatile(conn.raw(), "prio-" + std::to_string(i), "2026-05-27T00:00:00Z",
+                          (i % 100 < 10) ? 1.0 : 0.0144);
+        }
+        conn.exec("COMMIT");
+        ReplayScheduler scheduler(*adapter, ReplaySamplingConfig{10, priority, 20261115});
+        ASSERT_EQ(scheduler.run_batch(conn, 200, "2026-05-27T12:00:00Z").compressed, 200);
+        high.push_back(
+            icol(conn.raw(),
+                 "SELECT count(*) FROM statements WHERE "
+                 "consolidation_state='consolidated' AND CAST(substr(id,6) AS INTEGER)%100<10"));
+        for (int bucket = 0; bucket < 10; ++bucket) {
+            EXPECT_EQ(
+                icol(conn.raw(),
+                     "SELECT count(*) FROM statements WHERE consolidation_state='consolidated' "
+                     "AND CAST(substr(id,6) AS INTEGER)/100=" +
+                         std::to_string(bucket)),
+                20);
+        }
+    }
+    EXPECT_GT(high[1], high[0]);
+}
