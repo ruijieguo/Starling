@@ -388,11 +388,17 @@ public:
         }
         positions_.reserve(visible_.size());
         for (size_t idx = 0; idx < visible_.size(); ++idx) {
-            positions_.insert_or_assign(string_field(visible_.at(idx), "turn_id"), idx);
+            const std::string turn_id = string_field(visible_.at(idx), "turn_id");
+            if (!turn_id.empty()) {
+                positions_.insert_or_assign(turn_id, idx);
+            }
         }
     }
 
     void add(const std::string& turn_id, std::string_view origin) {
+        if (turn_id.empty()) {
+            return;
+        }
         const auto pos_it = positions_.find(turn_id);
         if (pos_it == positions_.end()) {
             return;
@@ -712,6 +718,14 @@ std::string pack_evidence(const PackEvidenceRequest& request) {
         }
         seen.insert(evidence_id);
         const OrderedJson& turn = *by_id.at(evidence_id);
+        for (const char* req_key :
+             {"evidence_id", "speaker", "observed_at", "session_id", "text", "turn_id"}) {
+            if (!turn.contains(req_key)) {
+                throw std::invalid_argument(
+                    std::string("pack_evidence: candidate missing required field '") +
+                    req_key + "'");
+            }
+        }
 
         OrderedJson content = OrderedJson::object();
         set_field(content, "evidence_id", turn.at("evidence_id"));
