@@ -1,8 +1,10 @@
 #include "starling/retrieval/retrieval_planner.hpp"
+#include "starling/retrieval/budget_router.hpp"
 #include "starling/retrieval/claim_evidence.hpp"
 #include "starling/retrieval/source_retriever.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <ranges>
 #include <chrono>
 #include <cstdio>
@@ -598,6 +600,14 @@ void validate_source_lane(const SourceLaneDeps& deps) {
         throw std::invalid_argument(
             "source lane: tau_source must be calibrated (> 0) before enabling");
     }
+    if (deps.budget_router_enabled) {
+        if (!std::isfinite(deps.budget_router_alpha) || deps.budget_router_alpha < 0.0 ||
+            deps.budget_router_hard_cap < deps.budget_router_b_min ||
+            deps.budget_router_b_max > (std::size_t{16} * 1024U * 1024U)) {
+            throw std::invalid_argument("source lane: invalid online router parameters");
+        }
+        (void)BudgetRouter({deps.budget_router_b_min, deps.budget_router_b_max});
+    }
     if (deps.k_max <= 0 || deps.chunk_byte_budget <= 0) {
         throw std::invalid_argument("source lane: invalid budget");
     }
@@ -1069,7 +1079,9 @@ PlannerResult RetrievalPlanner::run(const PlannerQuery& q) {
                 } else {
                     // 迭代回填：批量倍增，直到凑够 k 或遍历完符合条件集合。
                     // 左脑用自己的 k_source（0 表示沿用 q.k，保持旧行为）。
-                    const int target = deps.k_source > 0 ? deps.k_source : q.k;
+                    const int target = deps.budget_router_enabled
+                                           ? deps.k_max
+                                           : (deps.k_source > 0 ? deps.k_source : q.k);
                     int want = target;
                     int fetched_count = 0;
                     while (want <= deps.k_max) {
@@ -1385,6 +1397,29 @@ PlannerResult RetrievalPlanner::run(const PlannerQuery& q) {
         " todo=" + std::to_string(pctx.todo_ids.size()) +
         " conflict=" + std::to_string(pctx.conflict_ids.size()),});
 
+    std::size_t source_byte_budget =
+        q.source_lane.has_value() ? static_cast<std::size_t>(q.source_lane->chunk_byte_budget)
+                                  : std::size_t{32000};
+    if (q.source_lane.has_value() && q.source_lane->budget_router_enabled) {
+        BudgetRequest request;
+        request.question = q.text;
+        for (const auto& cand : cands) {
+            const auto label =
+                classify_with_provenance(cand.row, pctx, provenance_by_id.at(cand.row.id));
+            request.fixed_bytes += render_line(cand.row, label).size() + 1U;
+        }
+        for (const auto& source : source_hits) {
+            request.candidates.push_back(
+                {source.score, source.session_id, render_source_line(source).size() + 1U});
+        }
+        const auto routed =
+            BudgetRouter({q.source_lane->budget_router_b_min, q.source_lane->budget_router_b_max})
+                .route(request, q.source_lane->budget_router_alpha,
+                       q.source_lane->budget_router_hard_cap);
+        source_byte_budget = routed.budget;
+        rc.plan_steps.push_back({"budget_router", "cap=" + std::to_string(source_byte_budget)});
+    }
+
     // ── 7. abstain:四条件。──────────────────────────────────────────────
     // 原文侧的"有证据"判据是分数（§4.4）：取消低分保护会把 rank 1 当成
     // 必然相关。且必须**预算之后**判定——被字节预算截掉的不算证据。
@@ -1402,8 +1437,7 @@ PlannerResult RetrievalPlanner::run(const PlannerQuery& q) {
         for (const auto& source : source_hits) {
             const std::size_t cost = render_source_line(source).size() + 1;
             if (source.score >= q.source_lane->tau_source
-                && used_bytes + cost <= static_cast<std::size_t>(
-                    q.source_lane->chunk_byte_budget)) {
+                && used_bytes + cost <= source_byte_budget) {
                 renderable_source_evidence = true;
                 break;
             }
@@ -1486,8 +1520,7 @@ PlannerResult RetrievalPlanner::run(const PlannerQuery& q) {
         for (const auto& entry : entries) { used_bytes += entry.line.size() + 1; }
         for (auto& item : rendered) {
             const std::size_t cost = item.line.size() + 1;
-            if (q.source_lane.has_value()
-                && used_bytes + cost > static_cast<std::size_t>(q.source_lane->chunk_byte_budget)) {
+            if (q.source_lane.has_value() && used_bytes + cost > source_byte_budget) {
                 ++rc.source_truncated;
                 continue;
             }

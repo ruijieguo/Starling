@@ -44,6 +44,11 @@ struct SourceLaneDeps {
     int         k_source = 30;
     int         k_max = 200;        // 迭代回填的硬上限
     int         chunk_byte_budget = 32000;   // 与 k_source 同源，见上
+    bool        budget_router_enabled = false;
+    double      budget_router_alpha = 10000.0;  // frozen dev calibration; opt-in only
+    std::size_t budget_router_b_min = 26000;
+    std::size_t budget_router_b_max = 128000;
+    std::size_t budget_router_hard_cap = 128000;
 };
 
 struct PlannerQuery {

@@ -115,6 +115,7 @@ target_sources(starling_core PRIVATE
     src/retrieval/semantic_retriever.cpp
     src/retrieval/affect_reranker.cpp
     src/retrieval/abstention.cpp
+    src/retrieval/budget_router.cpp
     src/retrieval/context_pack.cpp
     src/retrieval/retrieval_planner.cpp
     src/retrieval/source_retriever.cpp
