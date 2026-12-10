@@ -39,3 +39,25 @@ TEST(PatternSeparator, CollinearNeighborsDoNotOvershootOrFlipAntipodal) {
     EXPECT_GT(cosine(triple.index_vector, e), 0.0);
     EXPECT_NEAR(cosine(triple.index_vector, single.index_vector), 1.0, 1e-6);
 }
+
+TEST(PatternSeparator, DuplicateInSpanDoesNotLeakSpuriousSupportIntoOrthogonalDims) {
+    // Reproduces cross-holder identical utterances alongside partially overlapping
+    // neighbors: mathematically v_perp == 0, so index_vector must stay exact 0.0f
+    // on dimensions outside e's support regardless of neighbor order.
+    const std::vector<float> dup = normalize({1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f, 0.0f, 0.0f});
+    const std::vector<float> nb1 = normalize({1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f});
+    const std::vector<float> nb2 = normalize({1.0f, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 1.0f});
+    const std::vector<float> ortho_query = normalize({0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 1.0f});
+
+    const auto order_a = separate(dup, {{"d1", dup}, {"n1", nb1}, {"n2", nb2}}, 0.85, 0.5);
+    const auto order_b = separate(dup, {{"d1", dup}, {"n2", nb2}, {"n1", nb1}}, 0.85, 0.5);
+
+    ASSERT_EQ(order_a.overlaps.size(), 3u);
+    ASSERT_EQ(order_b.overlaps.size(), 3u);
+    for (std::size_t idx = 7; idx < dup.size(); ++idx) {
+        EXPECT_EQ(order_a.index_vector[idx], 0.0f);
+        EXPECT_EQ(order_b.index_vector[idx], 0.0f);
+    }
+    EXPECT_EQ(cosine(order_a.index_vector, ortho_query), 0.0);
+    EXPECT_EQ(cosine(order_b.index_vector, ortho_query), 0.0);
+}
