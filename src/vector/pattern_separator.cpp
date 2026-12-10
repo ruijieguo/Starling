@@ -72,37 +72,37 @@ std::vector<std::vector<double>> build_orthonormal_basis(
 }  // namespace
 
 SeparationResult separate(
-    const std::vector<float>& e,
+    const std::vector<float>& embedding,
     const std::vector<std::pair<std::string, std::vector<float>>>& neighbors,
     double theta_sep, double strength)
 {
     SeparationResult res;
     double max_sim = 0.0;
-    for (const auto& [id, nv] : neighbors) {
-        max_sim = std::max(max_sim, cosine(e, nv));
+    for (const auto& entry : neighbors) {
+        max_sim = std::max(max_sim, cosine(embedding, entry.second));
     }
 
     if (neighbors.empty() || max_sim <= theta_sep) {
-        res.index_vector = normalize(e);
+        res.index_vector = normalize(embedding);
         return res;
     }
 
     // Modified Gram-Schmidt: build an orthonormal basis of span(neighbors) first so
-    // subtracting the projection of `e` never overshoots or flips `offset` antipodal
-    // when multiple neighbors are collinear or highly correlated.
+    // subtracting the projection of `embedding` never overshoots or flips `offset`
+    // antipodal when multiple neighbors are collinear or highly correlated.
     // Relative tolerances filter double rounding dust (~1e-16) so coordinates outside
-    // `e`'s support do not pick up order-dependent ~1e-34 non-zero float entries.
-    const std::size_t dim = e.size();
+    // `embedding`'s support do not pick up order-dependent ~1e-34 non-zero float entries.
+    const std::size_t dim = embedding.size();
     double e_norm_sq = 0.0;
     std::vector<double> v_perp(dim);
     for (std::size_t idx = 0; idx < dim; ++idx) {
-        const auto val = static_cast<double>(e[idx]);
+        const auto val = static_cast<double>(embedding[idx]);
         v_perp[idx] = val;
         e_norm_sq += val * val;
     }
     const double proj_eps = kProjRelEps * std::sqrt(e_norm_sq);
 
-    // Orthogonal residual v_perp = e - P_{span(neighbors)}(e); dot(v_perp, e) = ||v_perp||^2 >= 0.
+    // Orthogonal residual v_perp = embedding - P_{span(neighbors)}(embedding).
     const auto basis = build_orthonormal_basis(neighbors, dim);
     subtract_basis_projections(v_perp, basis, proj_eps);
 
@@ -115,18 +115,18 @@ SeparationResult separate(
     }
 
     if (e_norm_sq == 0.0 || v_perp_norm_sq <= kResidualRelSqEps * e_norm_sq) {
-        res.index_vector = normalize(e);
+        res.index_vector = normalize(embedding);
     } else {
         std::vector<float> offset(dim);
         for (std::size_t idx = 0; idx < dim; ++idx) {
             offset[idx] =
-                static_cast<float>(static_cast<double>(e[idx]) + (strength * v_perp[idx]));
+                static_cast<float>(static_cast<double>(embedding[idx]) + (strength * v_perp[idx]));
         }
         res.index_vector = normalize(offset);
     }
 
-    for (const auto& [id, nv] : neighbors) {
-        res.overlaps.emplace_back(id, cosine(e, nv));
+    for (const auto& entry : neighbors) {
+        res.overlaps.emplace_back(entry.first, cosine(embedding, entry.second));
     }
     return res;
 }
