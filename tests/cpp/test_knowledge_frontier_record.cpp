@@ -150,3 +150,37 @@ TEST(KnowledgeFrontierRecord, ExplicitNegationWritesNotTold) {
         "SELECT COUNT(*) FROM cognizer_frontier_facts "
         "WHERE fact_kind='explicit_not_told' AND cognizer_id='alice'"), 1);
 }
+
+TEST(KnowledgeFrontierRecord, ExplicitNegationDistinctEngramsDoNotCollideOnPk) {
+    auto adapter = SqliteAdapter::open(":memory:");
+    KnowledgeFrontier frontier(*adapter);
+    auto& conn = adapter->connection();
+
+    frontier.record_presence_from_statement(
+        "default", {"alice"}, "engram-1", "2026-05-26T09:00:00Z", conn);
+    frontier.record_presence_from_statement(
+        "default", {"alice"}, "engram-2", "2026-05-26T09:00:00Z", conn);
+    frontier.record_presence_from_statement(
+        "default", {"alice"}, "engram-3", "2026-05-26T09:00:00Z", conn);
+    frontier.record_presence_from_statement(
+        "default", {"alice"}, "engram-4", "2026-05-26T09:00:00Z", conn);
+
+    // Same non-empty statement_id across two distinct engrams must keep both revocations.
+    frontier.record_explicit_negation(
+        "default", "alice", "stmt-shared", "engram-1", "2026-05-26T10:00:00Z", conn);
+    frontier.record_explicit_negation(
+        "default", "alice", "stmt-shared", "engram-2", "2026-05-26T10:00:00Z", conn);
+
+    // Empty statement_id across two distinct engrams must also keep both revocations.
+    frontier.record_explicit_negation(
+        "default", "alice", "", "engram-3", "2026-05-26T10:00:00Z", conn);
+    frontier.record_explicit_negation(
+        "default", "alice", "", "engram-4", "2026-05-26T10:00:00Z", conn);
+
+    EXPECT_EQ(count_table(conn.raw(),
+        "SELECT COUNT(*) FROM cognizer_frontier_facts "
+        "WHERE fact_kind='explicit_not_told' AND cognizer_id='alice'"), 4);
+
+    const auto visible = frontier.visible_engrams_at("default", "alice", "2026-05-26T11:00:00Z");
+    EXPECT_TRUE(visible.empty());
+}

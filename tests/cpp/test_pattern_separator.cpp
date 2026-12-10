@@ -29,3 +29,13 @@ TEST(PatternSeparator, AboveThresholdOffsetsAwayAndBuildsEdge) {
     // 偏移后与邻居的相似度应低于原始相似度
     EXPECT_LT(cosine(r.index_vector, nb), cosine({0.99f, 0.14f, 0.0f}, nb));
 }
+
+TEST(PatternSeparator, CollinearNeighborsDoNotOvershootOrFlipAntipodal) {
+    const std::vector<float> e{0.99f, 0.14f, 0.0f};
+    const std::vector<float> nb{1.0f, 0.0f, 0.0f};
+    const auto single = separate(e, {{"n1", nb}}, 0.85, 1.0);
+    const auto triple = separate(e, {{"n1", nb}, {"n2", nb}, {"n3", nb}}, 0.85, 1.0);
+    ASSERT_EQ(triple.overlaps.size(), 3u);
+    EXPECT_GT(cosine(triple.index_vector, e), 0.0);
+    EXPECT_NEAR(cosine(triple.index_vector, single.index_vector), 1.0, 1e-6);
+}

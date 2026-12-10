@@ -376,20 +376,23 @@ void insert_frontier_fact(
         reject_embedded_nul(*source_engram_id, "source_engram_id");
     }
     std::string rand_fallback;
-    std::string_view ref_tag = "r";
-    std::string_view ref_val;
-    if (statement_id) {
-        ref_tag = "s";
-        ref_val = *statement_id;
-    } else if (source_engram_id) {
-        ref_tag = "e";
-        ref_val = *source_engram_id;
+    const bool has_stmt = statement_id.has_value() && !statement_id->empty();
+    const bool has_eng = source_engram_id.has_value() && !source_engram_id->empty();
+    std::string syn_id;
+    if (has_stmt && has_eng) {
+        syn_id = make_hashed_pk(
+            "ff:", {tenant_id, cognizer_id, fact_kind, "se", *statement_id, *source_engram_id});
+    } else if (has_stmt) {
+        syn_id = make_hashed_pk(
+            "ff:", {tenant_id, cognizer_id, fact_kind, "s", *statement_id});
+    } else if (has_eng) {
+        syn_id = make_hashed_pk(
+            "ff:", {tenant_id, cognizer_id, fact_kind, "e", *source_engram_id});
     } else {
         rand_fallback = random_hex_32();
-        ref_val = rand_fallback;
+        syn_id = make_hashed_pk(
+            "ff:", {tenant_id, cognizer_id, fact_kind, "r", rand_fallback});
     }
-    const std::string syn_id = make_hashed_pk(
-        "ff:", {tenant_id, cognizer_id, fact_kind, ref_tag, ref_val});
     const std::string norm_ts = normalize_ts(asserted_at);
 
     if (statement_id.has_value() || source_engram_id.has_value()) {

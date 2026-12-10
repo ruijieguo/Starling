@@ -137,5 +137,24 @@ TEST(EvidenceCombinationTest, CoverageSynthesisAndQueryMergingRespectBudgets) {
     EXPECT_LE(selected["block"].get<std::string>().size(), 256U);
 }
 
+TEST(EvidenceCombinationTest, MissingTurnIdIsSkippedInPoolAndThrowsInvalidArgumentOnPack) {
+    const Json history = Json::array({
+        {{"session_id", "one"}, {"turn_index", 0}, {"speaker", "Lin"},
+         {"text", "Turn missing turn_id."}, {"observed_at", "2025-01-01T17:00:00Z"}},
+    });
+    const Json baseline = {{"source_refs", Json::array({history[0]})}};
+    const auto pool = Json::parse(evidence_candidate_pool(CandidatePoolRequest{
+        baseline.dump(), "[]", history.dump(), "2025-01-03T00:00:00Z", 48, "[]"}));
+    EXPECT_TRUE(pool.empty());
+
+    const Json malformed_candidates = Json::array({
+        {{"evidence_id", "E1"}, {"session_id", "one"}, {"speaker", "Lin"},
+         {"text", "Missing turn_id."}, {"observed_at", "2025-01-01T17:00:00Z"}},
+    });
+    EXPECT_THROW(
+        pack_evidence(PackEvidenceRequest{malformed_candidates.dump(), R"(["E1"])", 10, 12000}),
+        std::invalid_argument);
+}
+
 }  // namespace
 }  // namespace starling::retrieval
