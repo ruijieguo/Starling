@@ -539,6 +539,11 @@ void bind_05_retrieval(pybind11::module_& m) {
         .def_readonly("model",             &starling::retrieval::SourceLaneDeps::model)
         .def_readonly("tau_source",        &starling::retrieval::SourceLaneDeps::tau_source)
         .def_readonly("k_max",             &starling::retrieval::SourceLaneDeps::k_max)
+        .def_readwrite("budget_router_enabled", &starling::retrieval::SourceLaneDeps::budget_router_enabled)
+        .def_readwrite("budget_router_alpha", &starling::retrieval::SourceLaneDeps::budget_router_alpha)
+        .def_readwrite("budget_router_b_min", &starling::retrieval::SourceLaneDeps::budget_router_b_min)
+        .def_readwrite("budget_router_b_max", &starling::retrieval::SourceLaneDeps::budget_router_b_max)
+        .def_readwrite("budget_router_hard_cap", &starling::retrieval::SourceLaneDeps::budget_router_hard_cap)
         .def_readonly("chunk_byte_budget", &starling::retrieval::SourceLaneDeps::chunk_byte_budget)
         .def_readonly("k_source",          &starling::retrieval::SourceLaneDeps::k_source);
 
